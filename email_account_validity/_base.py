@@ -16,7 +16,7 @@
 import logging
 import os
 import time
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Dict, Union
 
 from twisted.web.http_headers import Headers
 from twisted.web.server import Request
@@ -392,3 +392,46 @@ class EmailAccountValidityBase:
             requester=requester,
             by_admin=True
         )
+
+
+    async def deactivate_account_validity_for_user(self, request: Request) -> bool:
+        """Remove the account validity state of a user from a request's body. The body is
+        expected to match the format for admin requests.
+
+        Args:
+            request: The request to extract data from.
+
+        Returns:
+            The new expiration timestamp for the updated user.
+        """
+        body = parse_json_object_from_request(request)
+
+        if "user_id" not in body:
+            raise SynapseError(400, "Missing property 'user_id' in the request body")
+
+        return await self._store.deactivate_account_validity_for_user(body["user_id"])
+
+    async def get_account_validity_for_user(self, request: Request) -> Dict[str, Union[str, Any]] | None:
+        """Remove the account validity state of a user from a request's body. The body is
+        expected to match the format for admin requests.
+
+        Args:
+            request: The request to extract data from.
+
+        Returns:
+            The new expiration timestamp for the updated user.
+        """
+        body = parse_json_object_from_request(request)
+
+        if "user_id" not in body:
+            raise SynapseError(400, "Missing property 'user_id' in the request body")
+
+        expiration_ts = await self._store.get_expiration_ts_for_user(body["user_id"])
+        email_sent_status = await self._store.get_status_for_user(body["user_id"])
+
+        if expiration_ts is None:
+            return None
+        return { "user_id" : body["user_id"], "expiration_ts" : expiration_ts, "email_sent" : email_sent_status }
+
+
+

@@ -433,6 +433,31 @@ class EmailAccountValidityStore:
         )
         return res
 
+    async def get_status_for_user(self, user_id: str) -> List[Dict[str, Union[str, str]]]:
+        """Get the status of email sent for the account bearing a given user ID.
+
+        Args:
+            user_id: The ID of the user.
+        Returns:
+            None, if the account has no status, otherwise str,str
+            representation of the timestamp (as a number of milliseconds since epoch).
+        """
+
+        def get_status_for_user_txn(txn: LoggingTransaction):
+            return DatabasePool.simple_select_one_onecol_txn(
+                txn=txn,
+                table="email_status_account_validity",
+                keyvalues={"user_id": user_id},
+                retcol="renewal_period_in_ts,email_sent",
+                allow_none=True,
+            )
+
+        res = await self._api.run_db_interaction(
+            "get_status_for_user_txn",
+            get_status_for_user_txn,
+        )
+        return res
+
     async def set_renewal_token_for_user(
             self,
             user_id: str,
@@ -555,12 +580,12 @@ class EmailAccountValidityStore:
         txn.execute(sql, (user_id, expiration_ts))
 
         txn.execute(
-                """
+            """
                 DELETE FROM email_status_account_validity 
                 WHERE user_id = ?
                 """,
-                (user_id,)
-            )
+            (user_id,)
+        )
 
         sql = """
                 INSERT INTO email_status_account_validity (
@@ -629,10 +654,10 @@ class EmailAccountValidityStore:
             get_renewal_token_txn,
         )
 
-    async def deactivate_account_validity_for_user(self, user_id: str) -> None:
+    async def deactivate_account_validity_for_user(self, user_id: str) -> bool:
         def delete_email_account_validity_for_user_txn(
-            txn: LoggingTransaction,
-            user_id: str
+                txn: LoggingTransaction,
+                user_id: str
         ):
             txn.execute(
                 """
@@ -641,6 +666,8 @@ class EmailAccountValidityStore:
                 """,
                 (user_id,)
             )
+            status_deleted = txn.rowcount
+
             txn.execute(
                 """
                 DELETE FROM email_account_validity 
@@ -648,11 +675,21 @@ class EmailAccountValidityStore:
                 """,
                 (user_id,)
             )
+            validity_deleted = txn.rowcount
+
             txn.call_after(self.get_expiration_ts_for_user.invalidate, (user_id,))
 
-        await self._api.run_db_interaction(
+            return status_deleted, validity_deleted
+
+        status_deleted, validity_deleted = await self._api.run_db_interaction(
             "delete_email_account_validity_for_user_txn",
             delete_email_account_validity_for_user_txn,
             user_id,
         )
+        if status_deleted == 0:
+            logger.warning("Unable to remove email status for user %s - Delete Rows : %s", user_id)
 
+        if validity_deleted == 0:
+            logger.warning("Unable to remove expiration for user %s - Delete Rows : %s", user_id, validity_deleted)
+
+        return status_deleted != 0 and validity_deleted != 0

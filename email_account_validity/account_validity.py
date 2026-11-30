@@ -77,6 +77,11 @@ class EmailAccountValidity(EmailAccountValidityBase):
             resource=EmailAccountValidityServlet(config, self._api, self._store)
         )
 
+        self._api.register_web_resource(
+            path="/_synapse/tchap/admin/email_account_validity",
+            resource=EmailAccountValidityAdminServlet(config, self._api, self._store)
+        )
+
     @staticmethod
     def parse_config(config: dict):
         """Check that the configuration includes the required keys and parse the values

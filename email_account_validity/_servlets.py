@@ -25,6 +25,7 @@ from synapse.module_api.errors import (
     InvalidClientCredentialsError,
     SynapseError,
 )
+from synapse.types import UserID
 from twisted.web.resource import Resource
 
 from email_account_validity._base import EmailAccountValidityBase
@@ -45,7 +46,20 @@ class EmailAccountValidityServlet(Resource):
             b'send_mail',
             EmailAccountValiditySendMailServlet(config, api, store),
         )
-        self.putChild(b'admin', EmailAccountValidityAdminServlet(config, api, store))
+        self.putChild(b'admin', EmailAccountValidityAdminAccountValidityUpdateServlet(config, api, store))
+
+
+class EmailAccountValidityAdminServlet(Resource):
+    def __init__(
+        self,
+        config: EmailAccountValidityConfig,
+        api: ModuleApi,
+        store: EmailAccountValidityStore,
+    ):
+        super().__init__()
+        self.putChild(b'update', EmailAccountValidityAdminAccountValidityUpdateServlet(config, api, store))
+        self.putChild(b'delete', EmailAccountValidityAdminAccountValidityDeleteServlet(config, api, store))
+        self.putChild(b'get', EmailAccountValidityAdminAccountValidityGetServlet(config, api, store))
 
 
 class EmailAccountValidityRenewServlet(
@@ -138,7 +152,7 @@ class EmailAccountValiditySendMailServlet(
         return 200, {}
 
 
-class EmailAccountValidityAdminServlet(
+class EmailAccountValidityAdminAccountValidityUpdateServlet(
     EmailAccountValidityBase,
     DirectServeJsonResource,
 ):
@@ -152,7 +166,7 @@ class EmailAccountValidityAdminServlet(
         DirectServeJsonResource.__init__(self)
 
     async def _async_render_POST(self, request):
-        """On POST requests on /admin, update the given user with the given account
+        """On POST requests on /_synapse/tchap/admin/email_account_validity/update, update the given user with the given account
         validity state, if the requester is a server admin.
         """
         requester = await self._api.get_user_by_req(request)
@@ -163,3 +177,57 @@ class EmailAccountValidityAdminServlet(
 
         res = {"expiration_ts": expiration_ts}
         return 200, res
+
+
+class EmailAccountValidityAdminAccountValidityDeleteServlet(
+    EmailAccountValidityBase,
+    DirectServeJsonResource,
+):
+    def __init__(
+        self,
+        config: EmailAccountValidityConfig,
+        api: ModuleApi,
+        store: EmailAccountValidityStore,
+    ):
+        EmailAccountValidityBase.__init__(self, config, api, store)
+        DirectServeJsonResource.__init__(self)
+
+    async def _async_render_POST(self, request):
+        """On POST requests on /_synapse/tchap/admin/email_account_validity/delete, remove the given account
+        validity state, if the requester is a server admin.
+        """
+        requester = await self._api.get_user_by_req(request)
+        if not await self._api.is_user_admin(requester.user.to_string()):
+            raise SynapseError(403, "You are not a server admin", "M_FORBIDDEN")
+
+        deleted = await self.deactivate_account_validity_for_user(request)
+        if deleted:
+            return 204, ()
+        return 404,()
+
+
+class EmailAccountValidityAdminAccountValidityGetServlet(
+    EmailAccountValidityBase,
+    DirectServeJsonResource,
+):
+    def __init__(
+        self,
+        config: EmailAccountValidityConfig,
+        api: ModuleApi,
+        store: EmailAccountValidityStore,
+    ):
+        EmailAccountValidityBase.__init__(self, config, api, store)
+        DirectServeJsonResource.__init__(self)
+
+    async def _async_render_POST(self, request):
+        """On POST requests on /_synapse/tchap/admin/email_account_validity/get, remove the given account
+        validity state, if the requester is a server admin.
+        """
+        requester = await self._api.get_user_by_req(request)
+        if not await self._api.is_user_admin(requester.user.to_string()):
+            raise SynapseError(403, "You are not a server admin", "M_FORBIDDEN")
+
+        account_validity_for_user = await self.get_account_validity_for_user(request)
+        if account_validity_for_user is None:
+            return 404, ()
+        return 200, account_validity_for_user
